@@ -1,4 +1,6 @@
 """Classroom exam membership, workstation credentials and persistent alarm state."""
+from backend.db.schema_student_signins import migrate_student_signins
+
 SQL="""
 CREATE TABLE IF NOT EXISTS run_computer (
  run_id INTEGER NOT NULL REFERENCES monitoring_run(id) ON DELETE CASCADE,
@@ -34,6 +36,16 @@ def migrate(c):
     c.execute('CREATE INDEX IF NOT EXISTS idx_run_teacher ON monitoring_run(started_by,id)')
     c.execute('CREATE INDEX IF NOT EXISTS idx_schedule_teacher ON schedule(created_by,id)')
     c.executescript(SQL)
+    migrate_student_signins(c)
     if "audio_active" not in {r[1] for r in c.execute("PRAGMA table_info(computer_agent)")}:
         c.execute("ALTER TABLE computer_agent ADD COLUMN audio_active INTEGER NOT NULL DEFAULT 0")
+    if "pause_screen" not in {r[1] for r in c.execute("PRAGMA table_info(computer_agent)")}:
+        c.execute("ALTER TABLE computer_agent ADD COLUMN pause_screen INTEGER NOT NULL DEFAULT 0")
+    if "usb_snapshot" not in {r[1] for r in c.execute("PRAGMA table_info(computer_agent)")}:
+        c.execute("ALTER TABLE computer_agent ADD COLUMN usb_snapshot TEXT")
+    event_columns = {r[1] for r in c.execute('PRAGMA table_info(detection_event)')}
+    if 'student_number' not in event_columns:
+        c.execute('ALTER TABLE detection_event ADD COLUMN student_number TEXT')
+    if 'student_name' not in event_columns:
+        c.execute('ALTER TABLE detection_event ADD COLUMN student_name TEXT')
     c.commit()

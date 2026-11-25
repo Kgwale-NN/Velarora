@@ -66,7 +66,7 @@ def query_events(
             e.id                AS event_id,
             e.detected_at,
             c.name              AS computer,
-            COALESCE(u.username, e.os_username, '—') AS student,
+            COALESCE(e.student_name || ' (' || e.student_number || ')', u.username, e.os_username, '—') AS student,
             e.had_detection,
             COALESCE(e.foreground_app, '—') AS foreground_app,
             CASE WHEN e.frame_blob IS NOT NULL THEN 1 ELSE 0 END AS has_frame,

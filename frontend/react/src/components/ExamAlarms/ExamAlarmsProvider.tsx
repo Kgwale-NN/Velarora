@@ -28,7 +28,9 @@ export function ExamAlarmsProvider({
     try {
       await api(`/teacher/alarms/${id}/stop`, json("POST"));
       resource.reload();
-      notify("Alarm stop requested.");
+      notify(resource.data?.find((row) => Number(row.id) === id)?.pause_screen
+        ? "Screen resume requested."
+        : "Alarm stop requested.");
     } catch (error) {
       notify(errorText(error), "error");
     } finally {

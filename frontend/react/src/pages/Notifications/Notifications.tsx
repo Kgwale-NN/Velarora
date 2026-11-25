@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useResource, type Row, text } from "../../lib/useResource";
 import { api, json, errorText } from "../../lib/api";
 import { computerLabel } from "../../lib/computerLabel";
+import { examAlertActor, examAlertActivity } from "../../lib/examAlert";
 import type { Notify } from "../../lib/types";
 import { Button } from "../../components/Button/Button";
 import { Panel } from "../../components/Panel/Panel";
@@ -67,12 +68,13 @@ export function Notifications({
           <div className={styles.item} key={Number(n.id)}>
             <div className={styles.heading}>
               <strong>
-                {computerLabel(n.computer_id, n.computer)} opened {text(n.class_name)}
+                {examAlertActor(n)}{examAlertActivity(n)}
               </strong>
               <span className={styles.muted}>{text(n.created_at)}</span>
             </div>
             <p>
-              {text(n.student)} · {n.is_read ? "Read" : "Unread"}
+              {text(n.student)}{n.student_number ? ` · ${computerLabel(n.computer_id, n.computer)}` : ""}
+              {n.is_read ? " · Read" : " · Unread"}
             </p>
             <div className={styles.actions}>
               {!!n.has_frame && (

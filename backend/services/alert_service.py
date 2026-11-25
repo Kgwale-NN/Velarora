@@ -30,6 +30,11 @@ _CACHE_TTL_SEC = 3.0
 _cache_lock    = threading.Lock()
 _cache: dict[tuple[Optional[int], Optional[int]], tuple[float, dict[int, dict]]] = {}
 
+# The refined model confused a normal dark Chrome tab with Claude at 0.57.
+# Keep that prediction visible for review while requiring stronger evidence for a pause.
+_CLAUDE_ALERT_CONFIDENCE = 0.70
+_AI_APPS = {"chatgpt", "claude"}
+
 
 def _get_prohibited_cached(
     model_id:    Optional[int],
@@ -60,6 +65,8 @@ def check_and_fire(
     computer:    str,
     model_id:    Optional[int] = None,
     schedule_id: Optional[int] = None,
+    *,
+    counters: Optional[dict[tuple[str, int], int]] = None,
 ) -> int:
     """
     For each detection whose class_id (YOLO index) is in the prohibited set,
@@ -79,53 +86,59 @@ def check_and_fire(
     -------
     Number of notifications fired this call.
     """
+    if counters is None:
+        counters = state.consecutive_detections
     prohibited = _get_prohibited_cached(model_id, schedule_id)   # {class_index: {"id": db_id, ...}}
     if not prohibited:
         # Reset all counters for this computer when there are no rules
-        for key in list(state.consecutive_detections):
+        for key in list(counters):
             if key[0] == computer:
-                del state.consecutive_detections[key]
+                del counters[key]
         return 0
 
     threshold = int(get_settings().get("alert_threshold", 1))
     threshold = max(1, threshold)
 
     # Collect which prohibited classes fired this frame
-    detected_prohibited: dict[int, dict] = {}  # class_index → prohibited entry
-    seen_in_frame: set[int] = set()
+    detected_prohibited: dict[int, str] = {}
+    eligible_detections = []
 
     for d in dets:
         cid = d["class_id"]
-        if cid in prohibited and cid not in seen_in_frame:
-            seen_in_frame.add(cid)
-            detected_prohibited[cid] = prohibited[cid]
+        name = d.get("class_name", "").strip().casefold()
+        if name == "claude" and d.get("conf", 0.0) < _CLAUDE_ALERT_CONFIDENCE:
+            continue
+        eligible_detections.append(d)
+        if cid in prohibited:
+            detected_prohibited[cid] = name
 
     # Reset counters for prohibited classes NOT in this frame
     for cid in list(prohibited):
         key = (computer, cid)
         if cid not in detected_prohibited:
-            state.consecutive_detections[key] = 0
+            counters[key] = 0
 
     # Increment counters and fire when threshold reached
     fired = 0
     fired_classes = []
-    for cid, entry in detected_prohibited.items():
+    for cid, name in detected_prohibited.items():
         key = (computer, cid)
-        count = state.consecutive_detections.get(key, 0) + 1
-        state.consecutive_detections[key] = count
+        count = counters.get(key, 0) + 1
+        counters[key] = count
+        required = max(threshold, 2) if name in _AI_APPS else threshold
 
-        if count >= threshold:
+        if count >= required:
             # Reset so the next streak starts fresh (avoids firing every frame
             # once threshold is met — only fires once per threshold crossing)
-            state.consecutive_detections[key] = 0
+            counters[key] = 0
             insert_notification(
                 event_id = event_id,
-                class_id = entry["id"],
+                class_id = prohibited[cid]["id"],
                 _commit  = False,   # batched with the detect worker's event commit
             )
             fired += 1
             fired_classes.append(cid)
 
     from backend.services.vision_alarms import update
-    update(event_id,dets,prohibited,fired_classes)
+    update(event_id,eligible_detections,prohibited,fired_classes)
     return fired

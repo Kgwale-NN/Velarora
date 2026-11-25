@@ -6,6 +6,7 @@ import { useResource, text, type Row } from "../../lib/useResource";
 import { api, json, saveBlob, errorText } from "../../lib/api";
 import type { Notify } from "../../lib/types";
 import { Input } from "../../components/Input/Input";
+import { Check } from "../../components/Check/Check";
 import { Select } from "../../components/Select/Select";
 import { Button } from "../../components/Button/Button";
 import { Panel } from "../../components/Panel/Panel";
@@ -19,6 +20,7 @@ export function Workstations({ notify }: { notify: Notify }) {
   );
   const [pc, setPc] = useState(""),
     [url, setUrl] = useState(location.origin),
+    [pauseScreen, setPauseScreen] = useState(false),
     [busy, setBusy] = useState(false);
   const [name, setName] = useState(""), [classroom, setClassroom] = useState(""),
     [registering, setRegistering] = useState(false);
@@ -55,7 +57,7 @@ export function Workstations({ notify }: { notify: Notify }) {
       </Panel>
       <Panel title="Download a PC configuration">
         <p>
-          Campus PCs use the portable agent for screen capture, app names and alarms.
+          Campus PCs use the portable agent for screen capture, app names and exam alerts.
           Existing Veyon PCs keep their current screen capture connection.
         </p>
         <form
@@ -66,7 +68,7 @@ export function Workstations({ notify }: { notify: Notify }) {
             try {
               const config = await api(
                 "/admin/workstations/provision",
-                json("POST", { computer_id: Number(pc), server_url: url }),
+                json("POST", { computer_id: Number(pc), server_url: url, pause_screen: pauseScreen }),
               );
               saveBlob(
                 new Blob([JSON.stringify(config, null, 2)], {
@@ -109,6 +111,11 @@ export function Workstations({ notify }: { notify: Notify }) {
             Downloading a new configuration replaces this PC's previous key.
             Keep the file on that PC only.
           </p>
+          <Check
+            label="Automatically pause this PC for a prohibited app or newly connected USB storage"
+            checked={pauseScreen}
+            onChange={(event) => setPauseScreen(event.target.checked)}
+          />
           <Button busy={busy} type="submit">
             <Download size={17} />
             Download agent configuration

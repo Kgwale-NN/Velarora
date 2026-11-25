@@ -2,6 +2,7 @@
 from __future__ import annotations
 from typing import Optional
 from backend.db._core import _conn, _now
+from backend.db.student_signin import signed_in_student
 from backend.db.teacher_scope import owner_id
 
 
@@ -38,6 +39,7 @@ def insert_event(
     run_id:           Optional[int]   = None,
     _commit:          bool            = True,
     foreground_app: Optional[str] = None,
+    had_detection: Optional[bool] = None,
 ) -> int:
     """
     Write one detection_event row + one detection row per bounding box.
@@ -48,12 +50,14 @@ def insert_event(
     afterwards — all inserts up to that point share one WAL transaction.
     """
     c = _conn()
+    student = signed_in_student(run_id, computer_id) if run_id is not None else None
     cur = c.execute(
         "INSERT INTO detection_event "
-        "(computer_id, user_id, model_id, run_id, os_username, detected_at, frame_blob, had_detection, foreground_app) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "(computer_id, user_id, model_id, run_id, os_username, detected_at, frame_blob, had_detection, "
+        "foreground_app, student_number, student_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (computer_id, user_id, model_id, run_id, os_username, _now(),
-         frame_bytes, 1 if dets else 0, foreground_app),
+         frame_bytes, int(bool(dets) if had_detection is None else had_detection), foreground_app,
+         student['student_number'] if student else None, student['display_name'] if student else None),
     )
     event_id = cur.lastrowid
     for d in dets:

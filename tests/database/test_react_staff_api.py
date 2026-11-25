@@ -70,6 +70,36 @@ def api(tmp_path, monkeypatch):
         )
 
 
+def test_student_roster_keeps_accounts_and_passwords_private(api):
+    from backend.db.user_passwords import _verify_pw
+
+    route = "/api/teacher/students"
+    payload = {"student_number": " 000000001 ", "display_name": "Demo Student", "password": "Secure-password1"}
+    client = api.client
+    assert client.post(route, json=payload).status_code == 403
+    created = client.post(route, json=payload, headers=api.headers)
+    assert created.status_code == 201
+    student_id = created.json()["id"]
+    assert client.get(route).json() == [
+        {"id": student_id, "student_number": "000000001", "display_name": "Demo Student"},
+    ]
+    password_hash = _core._conn().execute(
+        "SELECT hashed_password FROM student_roster WHERE id = ?", (student_id,),
+    ).fetchone()[0]
+    assert password_hash != payload["password"] and _verify_pw(payload["password"], password_hash)
+    duplicate = client.post(route, json={**payload, "student_number": "000000001"}, headers=api.headers)
+    assert duplicate.status_code == 400 and "already in use" in duplicate.json()["detail"]
+    for invalid in ('12345678', '1234567890', '12345678A', '１２３４５６７８９'):
+        response = client.post(route, json={**payload, 'student_number': invalid}, headers=api.headers)
+        assert response.status_code == 400 and 'exactly 9 digits' in response.json()['detail']
+
+    api.state["auth"] = {"id": api.second, "role": "teacher"}
+    assert client.get(route).json() == []
+    assert client.post(route, json=payload, headers=api.headers).status_code == 400
+    api.state["auth"] = {"id": api.admin, "role": "admin"}
+    assert client.get(route).status_code == 403
+
+
 def test_history_reports_and_downloads_remain_private(api):
     c = api.client
     assert c.get("/api/teacher/history").json()["total"] == 1
@@ -84,6 +114,81 @@ def test_history_reports_and_downloads_remain_private(api):
     assert c.get(f"/api/teacher/reports/{api.run}/csv").status_code == 400
     assert c.get(f"/api/teacher/snapshots/{api.event}").json() == {"raw": None, "annotated": None}
     assert c.get("/api/teacher/options").json()["computers"] == []
+
+
+def test_teacher_edits_and_deletes_only_own_students_and_preserves_exam_identity(api):
+    from backend.db.agent_credentials import provision_agent
+    from backend.db.agent_registration import register
+    from backend.db.classroom_runs import register_run_computers
+    from backend.db.student_roster import add_student
+    from backend.db.student_signin import sign_in_student
+    from backend.db.user_passwords import _verify_pw
+
+    password = 'Secure-password1'
+    student = add_student(api.first, '000000001', 'Before', password)
+    add_student(api.first, '000000002', 'Duplicate', password)
+    pc = register(api.admin, 'Student PC', api.gid)['id']
+    provision_agent(api.admin, pc)
+    register_run_computers(api.run, api.gid, [pc])
+    assert sign_in_student(pc, api.run, '000000001', password)['display_name'] == 'Before'
+    path = f'/api/teacher/students/{student}'
+    fields = {'student_number': ' 000000009 ', 'display_name': 'After', 'password': ''}
+    client = api.client
+    assert client.put(path, json=fields).status_code == 403
+    assert client.delete(path).status_code == 403
+    assert 'active exam' in client.put(path, json=fields, headers=api.headers).json()['detail']
+    assert 'active exam' in client.delete(path, headers=api.headers).json()['detail']
+    db.finish_run(api.run)
+    api.state['auth'] = {'id': api.second, 'role': 'teacher'}
+    assert client.put(path, json=fields, headers=api.headers).status_code == 400
+    assert client.delete(path, headers=api.headers).status_code == 400
+    api.state['auth'] = {'id': api.first, 'role': 'teacher'}
+    assert client.put(path, json={**fields, 'student_number': '000000002'}, headers=api.headers).status_code == 400
+    add_student(api.second, '000000003', 'Other roster', password)
+    assert client.put(path, json={**fields, 'student_number': '000000003'}, headers=api.headers).status_code == 400
+    assert client.put(path, json={**fields, 'student_number': '12345678'}, headers=api.headers).status_code == 400
+    assert client.put(path, json=fields, headers=api.headers).status_code == 200
+    conn = _core._conn()
+    current = conn.execute('SELECT * FROM student_roster WHERE id=?', (student,)).fetchone()
+    assert current['student_number'] == '000000009' and current['display_name'] == 'After'
+    assert _verify_pw(password, current['hashed_password'])
+    assert client.put(path, json={**fields, 'password': 'Replacement1!'}, headers=api.headers).status_code == 200
+    assert _verify_pw('Replacement1!', conn.execute('SELECT hashed_password FROM student_roster WHERE id=?', (student,)).fetchone()[0])
+    assert client.delete(path, headers=api.headers).status_code == 200
+    assert not conn.execute('SELECT 1 FROM student_roster WHERE id=?', (student,)).fetchone()
+    assert db.list_runs(student_number='000000001')[0]['id'] == api.run
+    assert db.get_run(api.run, '000000001')['student_name'] == 'Before'
+    assert db.list_runs(student_number='000000009') == []
+
+
+def test_reports_filter_screen_alerts_and_exports_by_student_number(api):
+    other_event = db.insert_event(api.pc, [], run_id=api.run, foreground_app="other.exe")
+    conn = _core._conn()
+    with conn:
+        conn.executemany("UPDATE detection_event SET student_number=?, student_name=? WHERE id=?", [
+            ("022222222", "Demo One", api.event), ("033333333", "Demo Two", other_event),
+        ])
+        conn.execute("INSERT INTO detection_class(name,color_hex,created_at) VALUES ('USB storage inserted','#222222','2025-01-01')")
+        class_id = conn.execute("SELECT id FROM detection_class WHERE name='USB storage inserted'").fetchone()[0]
+        db.insert_notification(api.event, class_id, _commit=False)
+        db.insert_notification(other_event, class_id, _commit=False)
+    root = "/api/teacher/reports"
+    detail = f"{root}/{api.run}"
+    number = {"student_number": "022222222"}
+    client = api.client
+    assert [r["id"] for r in client.get(root, params=number).json()] == [api.run]
+    assert client.get(root, params={"student_number": "missing"}).json() == []
+    report = client.get(detail, params=number).json()
+    assert report["run"]["student_name"] == "Demo One" and report["run"]["alert_count"] == 1
+    assert [row["student_number"] for row in report["alerts"]] == ["022222222"]
+    assert report["applications"] == [{"application": "notepad.exe", "samples": 1}]
+    csv = client.get(f"{detail}/csv", params=number).text
+    assert "student_number" in csv and "022222222" in csv and "USB storage inserted" in csv
+    assert "033333333" not in csv and "other.exe" not in csv
+    assert client.get(f"{detail}/pdf", params=number).content.startswith(b"%PDF")
+    api.state["auth"] = {"id": api.second, "role": "teacher"}
+    assert client.get(root, params=number).json() == []
+    assert client.get(f"{detail}/pdf", params=number).status_code == 400
 
 
 def test_schedule_mutation_requires_csrf_and_owner(api):

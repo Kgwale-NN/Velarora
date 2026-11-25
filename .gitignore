@@ -34,6 +34,8 @@ runs/
 
 # Virtual environment
 .venv/
+.venv-laptop/
+.codex-build/
 
 # Weight files
 *.pt
@@ -67,6 +69,8 @@ Training-Datasets/
 # Per-workstation bearer credentials stay off GitHub.
 workstation/*.json
 velarora-pc-*.json
+/laptop-agent.json
+~$*.pptx
 
 # React dependencies and reproducible build output
 frontend/react/node_modules/

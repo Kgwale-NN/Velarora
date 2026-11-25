@@ -4,7 +4,7 @@ from backend.db._core import _conn
 from backend.db.teacher_scope import require_run
 
 
-def get_run_alerts(run_id: int) -> list[dict]:
+def get_run_alerts(run_id: int, student_number: str | None = None) -> list[dict]:
     """
     Every notification fired during the run (prohibited-class detections),
     newest first, with class / computer / student resolved and a has_frame
@@ -17,16 +17,17 @@ def get_run_alerts(run_id: int) -> list[dict]:
                COALESCE(dc.name, '?')                    AS class_name,
                COALESCE(dc.color_hex, '#888888')         AS class_color,
                comp.name                                 AS computer,
-               COALESCE(u.username, e.os_username, '(unknown)') AS student,
+               COALESCE(e.student_name || ' (' || e.student_number || ')', u.username, e.os_username, '(unknown)') AS student,
+               e.student_number, e.student_name,
                (e.frame_blob IS NOT NULL)                AS has_frame
         FROM notification n
         JOIN detection_event e       ON e.id  = n.event_id
         JOIN computer comp           ON comp.id = e.computer_id
         LEFT JOIN detection_class dc ON dc.id = n.class_id
         LEFT JOIN user u             ON u.id  = e.user_id
-        WHERE e.run_id = ?
+        WHERE e.run_id = ? AND (? IS NULL OR e.student_number = ? COLLATE NOCASE)
         ORDER BY n.created_at DESC, n.id DESC
-    """, (run_id,)).fetchall()
+    """, (run_id, student_number, student_number)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -40,7 +41,7 @@ def get_run_detections(run_id: int) -> list[dict]:
     rows = c.execute("""
         SELECT e.detected_at,
                comp.name                                         AS computer,
-               COALESCE(u.username, e.os_username, '')           AS student,
+               COALESCE(e.student_name || ' (' || e.student_number || ')', u.username, e.os_username, '')           AS student,
                dc.name                                           AS class_name,
                d.confidence,
                d.box_x1, d.box_y1, d.box_x2, d.box_y2

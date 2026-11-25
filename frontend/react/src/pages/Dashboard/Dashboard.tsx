@@ -217,7 +217,7 @@ export function Dashboard({
           note={visible ? "Recent screen captures" : "Checked during an exam"}
         />
         <StatCard
-          label={overview ? "Screen previews" : "Active alarms"}
+          label={overview ? "Screen previews" : "Active exam alerts"}
           value={
             overview
               ? frames.length

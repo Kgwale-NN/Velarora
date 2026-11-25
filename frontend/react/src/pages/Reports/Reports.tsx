@@ -10,12 +10,15 @@ import { Panel } from "../../components/Panel/Panel";
 import { RecordTable } from "../../components/RecordTable/RecordTable";
 import { ResourceState } from "../../components/ResourceState/ResourceState";
 import { Snapshot } from "../../components/Snapshot/Snapshot";
+import { Input } from "../../components/Input/Input";
 import styles from "./Reports.module.css";
 export function Reports({ notify }: { notify: Notify }) {
-  const r = useResource<Row[]>("/teacher/reports");
+  const [number, setNumber] = useState("");
+  const [filter, setFilter] = useState("");
+  const query = filter ? `?${new URLSearchParams({ student_number: filter })}` : "";
+  const r = useResource<Row[]>(`/teacher/reports${query}`);
   const [selected, setSelected] = useState<number | null>(null),
     [shot, setShot] = useState<number | null>(null);
-  if (r.loading && !r.data) return <PageSkeleton />;
   return (
     <div className={styles.page}>
       <PageHeading
@@ -25,14 +28,30 @@ export function Reports({ notify }: { notify: Notify }) {
       {selected !== null ? (
         <Details
           id={selected}
+          studentNumber={filter}
+          query={query}
           back={() => setSelected(null)}
           notify={notify}
           showShot={setShot}
         />
       ) : (
         <>
+          <Panel>
+            <form className={styles.actions} onSubmit={(event) => {
+              event.preventDefault();
+              setFilter(number.trim());
+            }}>
+              <Input label="Student number" value={number} maxLength={64}
+                onChange={(event) => setNumber(event.target.value)} />
+              <Button type="submit">Search reports</Button>
+              {filter && <Button onClick={() => { setNumber(""); setFilter(""); }}>Clear filter</Button>}
+            </form>
+            {filter && <p>Showing reports for student {filter}</p>}
+          </Panel>
+          {r.loading && !r.data && <PageSkeleton />}
           <ResourceState {...r} retry={r.reload} />
-          {r.data && (
+          {r.data?.length === 0 && <Panel><p>{filter ? "No exam reports found for this student number." : "No exam reports yet."}</p></Panel>}
+          {!!r.data?.length && (
             <RecordTable
               rows={r.data}
               columns={[
@@ -40,8 +59,7 @@ export function Reports({ notify }: { notify: Notify }) {
                 { key: "group_name", label: "Classroom" },
                 { key: "started_at", label: "Started" },
                 { key: "ended_at", label: "Ended" },
-                { key: "total_events", label: "Captures" },
-                { key: "alert_count", label: "Alerts" },
+                ...(!filter ? [{ key: "total_events", label: "Captures" }, { key: "alert_count", label: "Alerts" }] : []),
                 {
                   key: "view",
                   label: "Report",
@@ -63,11 +81,15 @@ export function Reports({ notify }: { notify: Notify }) {
 }
 function Details({
   id,
+  studentNumber,
+  query,
   back,
   notify,
   showShot,
 }: {
   id: number;
+  studentNumber: string;
+  query: string;
   back: () => void;
   notify: Notify;
   showShot: (id: number) => void;
@@ -79,10 +101,11 @@ function Details({
     students: Row[];
     computers: Row[];
     applications: Row[];
-  }>(`/teacher/reports/${id}`);
+  }>(`/teacher/reports/${id}${query}`);
   async function save(kind: string) {
     try {
-      await download(`/teacher/reports/${id}/${kind}`, `exam-${id}.${kind}`);
+      const suffix = studentNumber ? `-student-${studentNumber.replace(/[^\w-]/g, "_")}` : "";
+      await download(`/teacher/reports/${id}/${kind}${query}`, `exam-${id}${suffix}.${kind}`);
     } catch (e) {
       notify(errorText(e), "error");
     }
@@ -104,6 +127,7 @@ function Details({
       {r.data && (
         <>
           <Panel title={"Exam " + id}>
+            {studentNumber && <p>Student {text(r.data.run.student_number)}{r.data.run.student_name ? ` · ${text(r.data.run.student_name)}` : ""}</p>}
             <p>
               {text(r.data.run.started_at)} — {text(r.data.run.ended_at)}
             </p>
@@ -130,17 +154,18 @@ function Details({
             <RecordTable
               rows={r.data.alerts}
               columns={[
-                { key: "detected_at", label: "Time" },
+                { key: "created_at", label: "Time" },
+                { key: "student_number", label: "Student number" },
                 { key: "computer", label: "Computer" },
                 { key: "class_name", label: "Detection" },
                 {
                   key: "event_id",
                   label: "Screenshot",
-                  render: (a) => (
+                  render: (a) => a.has_frame ? (
                     <Button onClick={() => showShot(Number(a.event_id))}>
                       View screen
                     </Button>
-                  ),
+                  ) : "—",
                 },
               ]}
             />

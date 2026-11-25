@@ -117,6 +117,34 @@ def test_stop_request_stays_visible_until_workstation_acknowledges(classroom):
     assert list_alarms(x['a'])==[]
 
 
+def test_pause_is_automatic_and_scoped_to_one_workstation(classroom):
+    x = classroom
+    other = db.upsert_computer('Second student PC', '10.0.0.125')
+    register_run_computers(x['ra'], x['ga'], [other])
+    provision_agent(x['admin'], x['pa'])
+    provision_agent(x['admin'], other)
+    save_policy(x['a'], 'allowlist', ['chrome.exe'])
+
+    assert not heartbeat(other, 'chrome.exe', False, pause_screen=True)['alarm']
+    assert heartbeat(x['pa'], 'notepad.exe', False, pause_screen=True)['alarm']
+    assert not heartbeat(other, 'chrome.exe', False, pause_screen=True)['alarm']
+    alert, = list_alarms(x['a'])
+    assert alert['computer_id'] == x['pa'] and alert['pause_screen']
+    assert heartbeat(x['pa'], '', True, pause_screen=True)['alarm']
+
+    stop_alarm(x['a'], alert['id'])
+    assert not heartbeat(x['pa'], '', True, pause_screen=True)['alarm']
+    assert not heartbeat(x['pa'], 'notepad.exe', False, pause_screen=True)['alarm']
+    assert list_alarms(x['a']) == []
+
+    assert not heartbeat(x['pa'], 'chrome.exe', False, pause_screen=True)['alarm']
+    assert heartbeat(x['pa'], 'notepad.exe', False, pause_screen=True)['alarm']
+    db.finish_run(x['ra'])
+    assert not heartbeat(x['pa'], '', True, pause_screen=True)['alarm']
+    assert not heartbeat(x['pa'], '', False, pause_screen=True)['alarm']
+    assert list_alarms(x['a']) == []
+
+
 def test_vision_alarm_rearms_only_after_blocked_class_disappears(classroom):
     from backend.services.vision_alarms import update,_armed
     _armed.clear();x=classroom
@@ -127,6 +155,46 @@ def test_vision_alarm_rearms_only_after_blocked_class_disappears(classroom):
     update(x['ea'],dets,prohibited,[0]);_core._conn().commit();assert list_alarms(x['a'])==[]
     update(x['ea'],[],prohibited,[]);update(x['ea'],dets,prohibited,[0]);_core._conn().commit()
     assert len(list_alarms(x['a']))==1
+
+
+@pytest.mark.parametrize(
+    ('label', 'weak', 'confirmed'),
+    [('ChatGPT', None, 0.4582), ('Claude', 0.5661, 0.7785)],
+)
+def test_ai_app_pause_requires_confirmed_frames(classroom, monkeypatch, label, weak, confirmed):
+    from backend.services import alert_service, vision_alarms
+
+    x = classroom
+    provision_agent(x['admin'], x['pa'])
+    heartbeat(x['pa'], '', False, pause_screen=True)
+    model = db.create_ml_model('AI app test', 1, [label])
+    db.sync_classes_from_model(model)
+    class_id, = db.get_class_ids_for_model(model)
+    _core._conn().execute('UPDATE detection_class SET notification_enabled=1 WHERE id=?', (class_id,))
+    _core._conn().commit()
+    monkeypatch.setattr(alert_service, '_cache', {})
+    monkeypatch.setattr(alert_service, 'get_settings', lambda: {'alert_threshold': 1})
+    monkeypatch.setattr(vision_alarms, '_armed', {})
+    counters = {}
+
+    def frame(confidence):
+        return alert_service.check_and_fire(
+            x['ea'], [{'class_id': 0, 'class_name': label, 'conf': confidence}],
+            'PC 123', model_id=model, counters=counters,
+        )
+
+    if weak is not None:
+        assert frame(weak) == 0
+        assert frame(weak) == 0
+    assert frame(confirmed) == 0
+    assert list_alarms(x['a']) == []
+    assert frame(confirmed) == 1
+    _core._conn().commit()
+    alert, = list_alarms(x['a'])
+    assert alert['computer_id'] == x['pa'] and alert['source'] == 'vision'
+    assert alert['pause_screen'] and alert['app_name'] == label
+    assert not heartbeat(x['pb'], '', False, pause_screen=True)['alarm']
+    assert heartbeat(x['pa'], '', False, pause_screen=True)['alarm']
 
 
 def test_active_exams_protect_teacher_and_classroom_from_deletion(classroom):

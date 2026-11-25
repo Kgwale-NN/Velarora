@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { Bell, X, VolumeX } from "lucide-react";
+import { Bell, Play, X, VolumeX } from "lucide-react";
 import { useExamAlarms } from "../ExamAlarms/ExamAlarmsProvider";
 import { Button } from "../Button/Button";
 import { text } from "../../lib/useResource";
-import { computerLabel } from "../../lib/computerLabel";
+import { examAlertActor, examAlertActivity } from "../../lib/examAlert";
 import styles from "./AlarmNotice.module.css";
 export function AlarmNotice({ hidden = false }: { hidden?: boolean }) {
   const alarms = useExamAlarms();
@@ -25,11 +25,11 @@ export function AlarmNotice({ hidden = false }: { hidden?: boolean }) {
       className={styles.notice}
       data-exam-alarm-notice="true"
       role="alert"
-      aria-label="Exam alarm notification"
+      aria-label={alarm.pause_screen ? "Exam screen pause notification" : "Exam alarm notification"}
     >
       <header>
         <Bell size={17} />
-        <strong>Exam alarm</strong>
+        <strong>{alarm.pause_screen ? "Exam screen pause" : "Exam alarm"}</strong>
         <button
           type="button"
           aria-label="Dismiss alarm notification"
@@ -39,8 +39,7 @@ export function AlarmNotice({ hidden = false }: { hidden?: boolean }) {
         </button>
       </header>
       <p>
-        <strong>{computerLabel(alarm.computer_id, alarm.computer || alarm.computer_name)}</strong> opened{" "}
-        {text(alarm.app_name || alarm.process_name || alarm.app)}
+        <strong>{examAlertActor(alarm)}</strong>{examAlertActivity(alarm)}
       </p>
       <small>{text(alarm.classroom || "Your exam")}</small>
       <footer>
@@ -50,8 +49,10 @@ export function AlarmNotice({ hidden = false }: { hidden?: boolean }) {
           busy={alarms.busy === id}
           onClick={() => void alarms.stop(Number(alarm.id))}
         >
-          <VolumeX size={14} />
-          {alarm.stopped_at ? "Stop requested" : "Stop alarm"}
+          {alarm.pause_screen ? <Play size={14} /> : <VolumeX size={14} />}
+          {alarm.pause_screen
+            ? alarm.stopped_at ? "Resume requested" : "Resume screen"
+            : alarm.stopped_at ? "Stop requested" : "Stop alarm"}
         </Button>
         <Link to="/notifications" onClick={() => setId(null)}>
           View details

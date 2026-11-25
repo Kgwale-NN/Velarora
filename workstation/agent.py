@@ -17,6 +17,7 @@ import wave
 import psutil
 
 log=logging.getLogger('velarora-agent')
+PAUSE_CONNECTION_TIMEOUT = 30
 
 
 def foreground_process():
@@ -71,38 +72,96 @@ def validate_config(config):
     return url
 
 
-def run_agent(config, stop_event=None, status=None):
+def send_to_server(url, token, route, body, content_type='application/json', extra=None):
+    request = Request(url+'/api/workstation/'+route, data=body, method='POST',
+        headers={'Authorization':'Bearer '+token,'Content-Type':content_type,**(extra or {})})
+    with urlopen(request, timeout=8) as response:
+        return json.load(response)
+
+
+def submit_student_signin(config, run_id, student_number, password):
+    data = json.dumps({'run_id':run_id,'student_number':student_number,'password':password}).encode()
+    return send_to_server(validate_config(config), config['token'], 'student-sign-in', data)
+
+
+def run_agent(config, stop_event=None, status=None, ready_to_capture=None):
     url=validate_config(config)
-    alarm=AlarmPlayer()
-    def report(message, connected=False):
+    pause_screen = config.get('pause_screen') is True
+    if pause_screen:
+        from workstation.exam_pause import ExamPause
+
+        pause = ExamPause()
+        try:
+            return _poll(config, url, pause, stop_event, status, pause_screen=True,
+                         ready_to_capture=ready_to_capture)
+        finally:
+            pause.set(False)
+    return _poll(config, url, AlarmPlayer(), stop_event, status, ready_to_capture=ready_to_capture)
+
+
+def _poll(config, url, response, stop_event, status, *, pause_screen=False, ready_to_capture=None):
+    last_contact = time.monotonic() if pause_screen or ready_to_capture else None
+    student_signin = None
+    effect = 'screen pause' if pause_screen else 'alarm'
+    usb = None
+    if pause_screen:
+        from workstation.usb_storage import UsbStorage
+
+        usb = UsbStorage()
+
+    def report(message, connected=False, student_signin=None):
         if status:
-            status({'message':message,'connected':connected,'alarm':alarm.active})
+            status({'message':message,'connected':connected,'alarm':response.active,
+                    'student_signin':student_signin})
     def send(route, body, content_type='application/json', extra=None):
-        req=Request(url+'/api/workstation/'+route,data=body,method='POST',
-            headers={'Authorization':'Bearer '+config['token'],'Content-Type':content_type,**(extra or {})})
-        with urlopen(req,timeout=8) as response:
-            return json.load(response)
+        return send_to_server(url, config['token'], route, body, content_type, extra)
     while True:
         if stop_event is not None and stop_event.is_set():
-            if not alarm.active:
+            if not response.active:
                 try:
-                    final=send('heartbeat',json.dumps({'process':'','alarm_active':False}).encode())
-                    alarm.set(bool(final['alarm']))
+                    final=send('heartbeat',json.dumps({'process':'','alarm_active':False,
+                                                      'pause_screen':pause_screen}).encode())
+                    if pause_screen:
+                        response.set(bool(final['alarm']), reason=final.get('application'))
+                    else:
+                        response.set(bool(final['alarm']))
                 except Exception as exc:
                     log.warning('Final silence acknowledgement unavailable: %s',type(exc).__name__)
-                if not alarm.active:
+                if not response.active:
                     report('Disconnected. Screen capture stopped.')
                     return
             stop_event.clear()
         try:
-            process=foreground_process()
             capable=bool(config.get('screen_capture'))
+            ready = ready_to_capture is None or (
+                student_signin and ready_to_capture(student_signin['run_id'])
+            )
+            observing = ready and not (pause_screen and response.active)
+            process = foreground_process() if observing else ''
             from workstation.app_presence import snapshot, window_boxes
-            body=json.dumps({'process':process,'alarm_active':alarm.active,'capture_capable':capable,
-                             'native_apps':snapshot(),'native_windows':window_boxes(all_screens=True)}).encode()
-            desired=send('heartbeat',body)
-            alarm.set(bool(desired['alarm']))
-            if capable and desired.get('capture_allowed'):
+            sample={'process':process,'alarm_active':response.active,'capture_capable':capable,
+                    'pause_screen':pause_screen,'native_apps':snapshot() if observing else None,
+                    'native_windows':window_boxes(all_screens=True) if observing else None}
+            if usb is not None:
+                try:
+                    sample['usb_storage'] = usb.snapshot()
+                except OSError as exc:
+                    log.warning('Could not check USB storage: %s', type(exc).__name__)
+            desired=send('heartbeat',json.dumps(sample).encode())
+            if last_contact is not None:
+                last_contact = time.monotonic()
+            if pause_screen:
+                response.set(bool(desired['alarm']), reason=desired.get('application'))
+            else:
+                response.set(bool(desired['alarm']))
+            student_signin = desired.get('student_signin')
+            if pause_screen and response.active:
+                report('Exam paused. Waiting for your teacher to resume.',True,student_signin)
+            elif student_signin and not student_signin['student']:
+                report('Exam ready. Sign in to start monitoring.',True,student_signin)
+            elif student_signin and ready_to_capture and not ready_to_capture(student_signin['run_id']):
+                report('Student signed in. Starting monitoring…',True,student_signin)
+            elif capable and desired.get('capture_allowed'):
                 from workstation.screens import capture
                 raw=capture()
                 after=foreground_process()
@@ -111,13 +170,18 @@ def run_agent(config, stop_event=None, status=None):
                     'X-Velarora-Process':quote(process if process==after else '',safe=''),
                     'X-Velarora-User':quote(getpass.getuser(),safe=''),
                 })
-                report('Monitoring this PC. All connected screens are being sent.',True)
+                report('Monitoring this PC. All connected screens are being sent.',True,student_signin)
             else:
-                report('Connected. Waiting for the teacher to start an exam.',True)
+                report('Connected. Waiting for the teacher to start an exam.',True,student_signin)
         except Exception as exc:
-            # Keep an already-sounding alarm latched until a verified server reply says stop.
             log.warning('Server connection unavailable: %s',type(exc).__name__)
-            report('Connection unavailable. Retrying; an active alarm stays on.')
+            expired = last_contact is not None and time.monotonic() - last_contact >= PAUSE_CONNECTION_TIMEOUT
+            if pause_screen and response.active and expired:
+                response.set(False)
+            if expired:
+                student_signin = None
+            report(f'Connection unavailable. Retrying. Active {effect}: {"yes" if response.active else "no"}.',
+                   student_signin=student_signin)
         if stop_event is not None:
             stop_event.wait(1)
         else:
@@ -128,8 +192,12 @@ if __name__=='__main__':
     import sys
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     parser=argparse.ArgumentParser();parser.add_argument('--config',required=True)
+    parser.add_argument('--pause-screen', action='store_true', help='Pause this PC instead of playing an alarm.')
     args=parser.parse_args()
     logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
     if os.name!='nt':
         raise SystemExit('The workstation agent runs on Windows.')
-    run_agent(json.loads(Path(args.config).read_text(encoding='utf-8-sig')))
+    config = json.loads(Path(args.config).read_text(encoding='utf-8-sig'))
+    if args.pause_screen:
+        config['pause_screen'] = True
+    run_agent(config)

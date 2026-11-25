@@ -20,10 +20,10 @@ _RUN_SELECT = """
             WHERE e2.run_id = r.id)                         AS alert_count,
            (SELECT COUNT(DISTINCT e.computer_id) FROM detection_event e
             WHERE e.run_id = r.id)                          AS computer_count,
-           (SELECT COUNT(DISTINCT COALESCE(e.user_id, e.os_username))
+           (SELECT COUNT(DISTINCT COALESCE('student:' || e.student_number, e.user_id, e.os_username))
             FROM detection_event e
             WHERE e.run_id = r.id
-              AND (e.user_id IS NOT NULL OR e.os_username IS NOT NULL))
+              AND (e.student_number IS NOT NULL OR e.user_id IS NOT NULL OR e.os_username IS NOT NULL))
                                                             AS student_count
     FROM monitoring_run r
     LEFT JOIN schedule s ON s.id = r.schedule_id
@@ -32,21 +32,42 @@ _RUN_SELECT = """
 """
 
 
-def list_runs(limit: int = 100) -> list[dict]:
+def list_runs(limit: int = 100, student_number: str | None = None) -> list[dict]:
     c = _conn()
     uid = owner_id()
     where, params = ("WHERE r.started_by=? ",[uid]) if uid is not None else ("",[])
+    if student_number:
+        where += ('AND ' if where else 'WHERE ') + "(EXISTS (SELECT 1 FROM exam_student_signin a " \
+            "WHERE a.run_id=r.id AND a.student_number=?) " \
+            "OR EXISTS (SELECT 1 FROM detection_event e WHERE e.run_id=r.id AND e.student_number=? COLLATE NOCASE)) "
+        params.extend([student_number, student_number])
     rows = c.execute(
         _RUN_SELECT + where + "ORDER BY r.id DESC LIMIT ?", params+[limit]
     ).fetchall()
     return [dict(r) for r in rows]
 
 
-def get_run(run_id: int) -> Optional[dict]:
+def get_run(run_id: int, student_number: str | None = None) -> Optional[dict]:
     c = _conn()
     require_run(run_id)
     row = c.execute(_RUN_SELECT + "WHERE r.id = ?", (run_id,)).fetchone()
-    return dict(row) if row else None
+    if row is None or not student_number:
+        return dict(row) if row else None
+    result = dict(row)
+    student = c.execute("""
+        SELECT student_name FROM detection_event WHERE run_id=? AND student_number=? COLLATE NOCASE
+        UNION ALL SELECT display_name FROM exam_student_signin WHERE run_id=? AND student_number=?
+        LIMIT 1
+    """, (run_id, student_number, run_id, student_number)).fetchone()
+    totals = c.execute("""
+        SELECT COUNT(*) AS total_events, COALESCE(SUM(had_detection), 0) AS detection_events,
+               COUNT(DISTINCT computer_id) AS computer_count,
+               (SELECT COUNT(*) FROM notification n JOIN detection_event e2 ON e2.id=n.event_id
+                WHERE e2.run_id=? AND e2.student_number=? COLLATE NOCASE) AS alert_count
+        FROM detection_event WHERE run_id=? AND student_number=? COLLATE NOCASE
+    """, (run_id, student_number, run_id, student_number)).fetchone()
+    return {**result, **dict(totals), 'student_count': int(student is not None),
+            'student_number': student_number.upper(), 'student_name': student[0] if student else None}
 
 
 def run_short_label(run: dict, manual_label: str) -> str:

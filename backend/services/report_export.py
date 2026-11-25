@@ -114,12 +114,12 @@ class _ReportPDF(FPDF):
             self.ln()
 
 
-def build_run_pdf(run_id: int, labels: dict[str, str]) -> Optional[bytes]:
+def build_run_pdf(run_id: int, labels: dict[str, str], student_number: str | None = None) -> Optional[bytes]:
     """
     Render the full report of `run_id` as PDF bytes, or None if the run
     does not exist. `labels` keys mirror the reports page translation keys.
     """
-    run = get_run(run_id)
+    run = get_run(run_id, student_number)
     if not run:
         return None
 
@@ -155,6 +155,10 @@ def build_run_pdf(run_id: int, labels: dict[str, str]) -> Optional[bytes]:
     ]
     if run.get("started_by_name"):
         meta.append((labels["started_by"], run["started_by_name"]))
+    if student_number:
+        meta.append(("Student number", run["student_number"]))
+        if run["student_name"]:
+            meta.append((labels["student"], run["student_name"]))
     for k, v in meta:
         pdf.set_font(_FONT, "B", 9)
         pdf.cell(40, 6, _txt(k))
@@ -172,7 +176,7 @@ def build_run_pdf(run_id: int, labels: dict[str, str]) -> Optional[bytes]:
     )
 
     # ── Alerts (prohibited classes) ───────────────────────────────────────────
-    alerts = get_run_alerts(run_id)
+    alerts = get_run_alerts(run_id, student_number)
     pdf.section(labels["alerts_section"] + f"  ({len(alerts)})")
     pdf.table(
         [labels["time"], labels["class"], labels["computer"], labels["student"]],
@@ -186,7 +190,7 @@ def build_run_pdf(run_id: int, labels: dict[str, str]) -> Optional[bytes]:
     pdf.table(
         [labels["class"], labels["count"], labels["share"], labels["avg_conf"]],
         [[r["name"], r["cnt"], f"{r['pct']:.1f}%", f"{r['avg_conf']:.0%}"]
-         for r in get_run_class_summary(run_id)],
+         for r in get_run_class_summary(run_id, student_number)],
         [70, 30, 45, 45],
     )
 
@@ -194,7 +198,7 @@ def build_run_pdf(run_id: int, labels: dict[str, str]) -> Optional[bytes]:
     pdf.table(
         [labels["student"], labels["frames"], labels["detections"], labels["classes"]],
         [[r["student"], r["frames"], r["hits"], r["classes"]]
-         for r in get_run_student_summary(run_id)],
+         for r in get_run_student_summary(run_id, student_number)],
         [50, 25, 30, 85],
     )
 
@@ -202,12 +206,12 @@ def build_run_pdf(run_id: int, labels: dict[str, str]) -> Optional[bytes]:
     pdf.table(
         [labels["computer"], labels["frames"], labels["detections"]],
         [[r["computer"], r["frames"], r["hits"]]
-         for r in get_run_computer_summary(run_id)],
+         for r in get_run_computer_summary(run_id, student_number)],
         [70, 60, 60],
     )
 
     from backend.db.run_applications import application_summary
-    apps = application_summary(run_id)
+    apps = application_summary(run_id, student_number)
     if apps:
         pdf.section("Windows applications used")
         pdf.table(["Application", "Recorded samples"],[[r["application"],r["samples"]] for r in apps],[130,60])

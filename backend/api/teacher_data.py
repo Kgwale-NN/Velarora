@@ -47,15 +47,15 @@ def analytics(actor, cid, uid, start, end):
     return owned(actor, read)
 
 
-def report(actor, rid):
+def report(actor, rid, student_number=None):
     def read():
         return {
-            "run": db.get_run(rid),
-            "alerts": db.get_run_alerts(rid),
-            "classes": db.get_run_class_summary(rid),
-            "students": db.get_run_student_summary(rid),
-            "computers": db.get_run_computer_summary(rid),
-            "applications": application_summary(rid),
+            "run": db.get_run(rid, student_number),
+            "alerts": db.get_run_alerts(rid, student_number),
+            "classes": db.get_run_class_summary(rid, student_number),
+            "students": db.get_run_student_summary(rid, student_number),
+            "computers": db.get_run_computer_summary(rid, student_number),
+            "applications": application_summary(rid, student_number),
         }
 
     return owned(actor, read)

@@ -63,6 +63,7 @@ async def workstations(actor: A):
 class Provision(BaseModel):
     computer_id: int
     server_url: str = Field(max_length=500)
+    pause_screen: bool = False
 
 
 @router.post("/workstations/provision")
@@ -87,8 +88,11 @@ async def provision(payload: Provision, actor: W):
         raise HTTPException(400, "Use HTTPS for classroom-network connections.")
     token = await perform(provision_agent, actor["id"], payload.computer_id)
     pc = _conn().execute('SELECT name,host_address FROM computer WHERE id=?', (payload.computer_id,)).fetchone()
-    return {"server_url": payload.server_url.rstrip("/"), "token": token,
-            'computer_name': pc['name'], 'screen_capture': pc['host_address'].startswith('agent:')}
+    config = {"server_url": payload.server_url.rstrip("/"), "token": token,
+              'computer_name': pc['name'], 'screen_capture': pc['host_address'].startswith('agent:')}
+    if payload.pause_screen:
+        config["pause_screen"] = True
+    return config
 
 
 class AgentComputer(BaseModel):

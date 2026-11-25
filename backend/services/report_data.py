@@ -8,7 +8,7 @@ from backend.db.run_applications import run_activity
 from backend.services.report_export import build_run_pdf
 
 
-def _run_csv(run_id: int) -> bytes:
+def _run_csv(run_id: int, student_number: str | None = None) -> bytes:
     """All individual detections of a run as CSV (Excel-friendly UTF-8 BOM)."""
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
@@ -24,9 +24,10 @@ def _run_csv(run_id: int) -> bytes:
             "box_y1",
             "box_x2",
             "box_y2",
+            "student_number",
         ]
     )
-    for d in run_activity(run_id):
+    for d in run_activity(run_id, student_number):
         w.writerow(
             [
                 d["detected_at"],
@@ -39,6 +40,7 @@ def _run_csv(run_id: int) -> bytes:
                 d["box_y1"],
                 d["box_x2"],
                 d["box_y2"],
+                d["student_number"],
             ]
         )
     return buf.getvalue().encode("utf-8-sig")
@@ -85,16 +87,16 @@ LABEL_KEYS = {
 }
 
 
-def export_report(run_id, kind):
+def export_report(run_id, kind, student_number=None):
     if kind == "csv":
-        return _run_csv(run_id)
+        return _run_csv(run_id, student_number)
     if kind != "pdf":
         raise ValueError("Choose PDF or CSV.")
     strings = json.loads(
         (Path(__file__).parents[2] / "frontend/locales/en.json").read_text(encoding="utf-8")
     )
     content = build_run_pdf(
-        run_id, {key: strings.get(value, value) for key, value in LABEL_KEYS.items()}
+        run_id, {key: strings.get(value, value) for key, value in LABEL_KEYS.items()}, student_number
     )
     if content is None:
         raise ValueError("This report no longer exists.")

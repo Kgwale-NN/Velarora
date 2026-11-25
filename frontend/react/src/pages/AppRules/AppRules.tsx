@@ -74,8 +74,9 @@ export function AppRules({ notify }: { notify: Notify }) {
             />
             <p className={styles.muted}>
               Write one executable name per line, such as notepad.exe. A
-              forbidden app starts a continuous alarm on that student PC. Only
-              you can stop your exam alarms from the dashboard.
+              forbidden app pauses that student’s screen or starts an alarm,
+              depending on the workstation setup. Use the dashboard to resume
+              the screen or stop the alarm.
             </p>
             <FormActions>
               <Button type="submit" busy={busy}>

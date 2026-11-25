@@ -10,6 +10,8 @@ from backend.db.agent_registration import register
 from backend.db.agent_credentials import provision_agent
 from backend.db.classroom_runs import register_run_computers
 from backend.db.agent_capture import assignment
+from backend.db.student_signin import sign_in_student
+from backend.db.student_roster import add_student
 from backend.core import agent_api, agent_frames
 
 
@@ -39,8 +41,65 @@ def setup(tmp_path,monkeypatch):
     agent_frames.clear_run(rid)
 
 
+def test_student_signin_is_bound_to_the_pc_and_current_teachers_exam(setup):
+    from backend.core import rate_limit
+
+    client, _, teacher, other, room, pc, run, token, token2, image = setup
+    rate_limit.reset_all()
+    password = "Secure-password1"
+    add_student(teacher, "000000001", "Demo Student One", password)
+    add_student(teacher, "000000002", "Demo Student Two", password)
+    add_student(other, "000000003", "Other Teacher's Student", password)
+    second_pc = next(row["id"] for row in db.list_computers_in_group(room) if row["id"] != pc)
+    register_run_computers(run, room, [second_pc])
+    route = "/api/workstation/student-sign-in"
+    headers = {"Authorization": "Bearer " + token}
+    second_headers = {"Authorization": "Bearer " + token2}
+    payload = {"run_id": run, "student_number": "000000001", "password": password}
+    try:
+        before = client.post("/api/workstation/heartbeat", headers=headers, json={"capture_capable": True}).json()
+        assert before["student_signin"] == {"run_id": run, "student": None}
+        assert not before["capture_allowed"] and before["capture_run_id"] is None
+        upload_headers = {**headers, "X-Velarora-Run": str(run)}
+        assert client.post("/api/workstation/frame", content=image, headers=upload_headers).status_code == 409
+        assert client.post(route, json=payload).status_code == 401
+        invalid = client.post(route, headers=headers,
+                              json={"student_number": "000000001", "password": password})
+        assert invalid.status_code == 422 and password not in invalid.text
+        malformed = client.post(route, headers=headers, json={**payload, 'student_number': '12345678A'})
+        assert malformed.status_code == 422 and 'exactly 9 digits' in malformed.json()['detail']
+        missing = client.post(route, headers=headers, json={**payload, "student_number": "000000003"})
+        assert missing.status_code == 404 and "not found on this exam roster" in missing.json()["detail"]
+        wrong = client.post(route, headers=headers, json={**payload, "password": "incorrect"})
+        assert wrong.status_code == 401 and "Incorrect password" in wrong.json()["detail"]
+        signed_in = client.post(route, headers=headers, json=payload)
+        expected = {"run_id": run, "student": {
+            "student_number": "000000001", "display_name": "Demo Student One",
+        }}
+        assert signed_in.status_code == 200 and signed_in.json()["student_signin"] == expected
+        assert client.post(route, headers=headers, json=payload).status_code == 200
+        assert client.post(route, headers=second_headers, json=payload).status_code == 409
+        assert client.post(route, headers=headers, json={**payload, "student_number": "000000002"}).status_code == 409
+        heartbeat = client.post("/api/workstation/heartbeat", headers=headers, json={"capture_capable": True})
+        assert heartbeat.json()["student_signin"] == expected
+        assert heartbeat.json()["capture_allowed"]
+        assert client.post("/api/workstation/frame", content=image, headers=upload_headers).status_code == 200
+        db.finish_run(run)
+        assert client.post(route, headers=headers, json=payload).status_code == 409
+        next_run = db.create_run(started_by=teacher)
+        register_run_computers(next_run, room, [pc])
+        heartbeat = client.post("/api/workstation/heartbeat", headers=headers, json={"capture_capable": True})
+        assert heartbeat.json()["student_signin"] == {"run_id": next_run, "student": None}
+        assert client.post(route, headers=headers,
+                           json={**payload, "run_id": next_run, "student_number": "000000002"}).status_code == 200
+    finally:
+        rate_limit.reset_all()
+
+
 def test_auth_assignment_validation_and_no_previous_exam_replay(setup):
-    client,_,_,_,_,pc,rid,token,token2,image=setup
+    client,_,teacher,_,_,pc,rid,token,token2,image=setup
+    add_student(teacher,'222222222','Demo Student','Strong-password1')
+    sign_in_student(pc,rid,'222222222','Strong-password1')
     url='/api/workstation/frame'
     headers={'Authorization':'Bearer '+token,'X-Velarora-Run':str(rid),
              'X-Velarora-Process':'notepad.exe','X-Velarora-User':'Campus%20Learner'}
@@ -75,14 +134,29 @@ def test_app_alarm_is_teacher_owned_and_stops_only_after_command(setup):
     client,_,teacher,other,_,pc,rid,token,_,_=setup
     from backend.db.application_policy import save_policy
     from backend.db.workstation_alarms import list_alarms,stop_alarm
+    from backend.db.teacher_scope import as_teacher
     save_policy(teacher,'blocklist',['notepad.exe'])
     headers={'Authorization':'Bearer '+token}
     def sample(process,playing=False):
         return client.post('/api/workstation/heartbeat',headers=headers,
                            json={'process':process,'alarm_active':playing,'capture_capable':True}).json()
+    assert not sample('notepad.exe')['alarm']
+    assert list_alarms(teacher)==[]
+    assert db.get_run_alerts(rid)==[]
+    add_student(teacher,'222222222','Demo Student','Strong-password1')
+    sign_in_student(pc,rid,'222222222','Strong-password1')
     assert sample('chrome.exe')['alarm'] is False
     raised=sample('notepad.exe')
     assert raised['alarm'] and raised['capture_run_id']==rid
+    alert,=list_alarms(teacher)
+    assert (alert['student_number'], alert['student_name'], alert['app_name'])==('222222222','Demo Student','notepad.exe')
+    with as_teacher(teacher):
+        row,=db.list_notifications()
+        assert row['student_number']=='222222222'
+        history,=db.get_run_alerts(rid)
+        assert history['student']=='Demo Student (222222222)'
+    with as_teacher(other):
+        assert db.list_notifications()==[]
     assert list_alarms(other)==[]
     with pytest.raises(PermissionError):stop_alarm(other,raised['alarm_id'])
     assert sample('chrome.exe',True)['alarm'] is True
@@ -90,6 +164,54 @@ def test_app_alarm_is_teacher_owned_and_stops_only_after_command(setup):
     assert sample('chrome.exe',True)['alarm'] is False
     sample('chrome.exe',False)
     assert list_alarms(teacher)==[]
+
+
+def test_usb_insertion_pauses_only_the_authenticated_pc_in_an_exam(setup):
+    from uuid import uuid4
+
+    from backend.db.workstation_alarms import list_alarms, stop_alarm
+
+    client, _, teacher, _, room, pc, old_run, token, token2, _ = setup
+    second = next(row['id'] for row in db.list_computers_in_group(room) if row['id'] != pc)
+    session, other_session, plugged_in, inserted = [uuid4().hex for _ in range(4)]
+
+    def sample(devices, credential=token, boot=session, paused=False):
+        result = client.post(
+            '/api/workstation/heartbeat',
+            headers={'Authorization': 'Bearer ' + credential},
+            json={'pause_screen': True, 'alarm_active': paused,
+                  'usb_storage': {'session': boot, 'devices': devices}},
+        )
+        assert result.status_code == 200
+        return result.json()
+
+    db.finish_run(old_run)
+    assert not sample([plugged_in])['alarm']
+    run = db.create_run(started_by=teacher)
+    register_run_computers(run, room, [pc, second])
+    assert not sample([plugged_in])['alarm']
+    assert not sample([], credential=token2, boot=other_session)['alarm']
+    assert not sample([plugged_in, inserted])['alarm']
+    assert not sample([plugged_in])['alarm']
+    add_student(teacher,'222222222','Demo Student','Strong-password1')
+    sign_in_student(pc,run,'222222222','Strong-password1')
+
+    triggered = sample([plugged_in, inserted])
+    assert triggered['alarm'] and triggered['application'] == 'USB storage inserted'
+    assert sample([plugged_in, inserted], paused=True)['alarm_id'] == triggered['alarm_id']
+    assert not sample([], credential=token2, boot=other_session)['alarm']
+    alert, = list_alarms(teacher)
+    assert alert['computer_id'] == pc and alert['source'] == 'usb' and alert['pause_screen']
+    assert alert['student_number']=='222222222'
+    stop_alarm(teacher, triggered['alarm_id'])
+    assert not sample([plugged_in, inserted])['alarm']
+    assert db.count_query_events(class_name='USB storage inserted') == 1
+
+    assert not sample([plugged_in])['alarm']
+    again = sample([plugged_in, uuid4().hex])
+    assert again['alarm'] and again['alarm_id'] != triggered['alarm_id']
+    db.finish_run(run)
+    assert not sample([plugged_in, uuid4().hex], paused=True)['alarm']
 
 
 def test_mailbox_is_bounded_expires_and_clears_run(monkeypatch):
@@ -113,15 +235,23 @@ def test_real_monitor_uses_uploaded_pc_screen_without_veyon(setup,monkeypatch):
     from backend.services.classroom_state import ClassroomState
     from backend.db.teacher_scope import as_teacher
     from backend.services.agent_capture import accept
+    from backend.db.agent_heartbeat import heartbeat
+    from backend.db.workstation_alarms import list_alarms, stop_alarm
     from unittest.mock import MagicMock
     _,_,teacher,other,room_id,pc,old_run,_,_,image=setup
     db.finish_run(old_run)
-    model=db.create_ml_model('Test model',1,['Notepad'])
+    model=db.create_ml_model('Test model',1,['ChatGPT'])
+    db.sync_classes_from_model(model)
+    _core._conn().execute("UPDATE detection_class SET notification_enabled=1 WHERE name='ChatGPT'")
+    _core._conn().commit()
     host=_core._conn().execute('SELECT host_address FROM computer WHERE id=?',(pc,)).fetchone()[0]
     fake=MagicMock(side_effect=lambda images,**kwargs:[object() for _ in images])
     monkeypatch.setattr('backend.services.monitor_service.yolo.YOLO',lambda *a,**kw:fake)
-    monkeypatch.setattr('backend.services.monitor_service.postprocess',lambda result,picture,keep:(picture,[]))
-    monkeypatch.setattr('backend.services.monitor_service.alert_service.check_and_fire',lambda *a,**kw:0)
+    detection={'class_id':0,'class_name':'ChatGPT','conf':.95,'box':[1,1,30,30]}
+    monkeypatch.setattr('backend.services.monitor_service.postprocess',lambda result,picture,keep:(picture,[detection]))
+    monkeypatch.setattr('backend.services.alert_service.get_settings',lambda:{'alert_threshold':1})
+    monkeypatch.setattr('backend.services.alert_service._cache',{})
+    monkeypatch.setattr('backend.services.vision_alarms._armed',{})
     def forbidden(*a,**kw):
         raise AssertionError('An outbound PC must never call Veyon')
     monkeypatch.setattr('backend.services.monitor_service.veyon.is_port_open',forbidden)
@@ -139,6 +269,11 @@ def test_real_monitor_uses_uploaded_pc_screen_without_veyon(setup,monkeypatch):
         while assignment(pc) is None and time.monotonic()<deadline:
             time.sleep(.05)
         assert assignment(pc)==controller.run_id
+        with pytest.raises(PermissionError,match='Sign in as a student'):
+            accept(pc,controller.run_id,image,'notepad.exe','Campus Learner')
+        add_student(teacher,'222222222','Demo Student','Strong-password1')
+        sign_in_student(pc,controller.run_id,'222222222','Strong-password1')
+        heartbeat(pc,'',False,pause_screen=True)
         accept(pc,controller.run_id,image,'notepad.exe','Campus Learner')
         while time.monotonic()<deadline:
             with as_teacher(teacher):
@@ -150,8 +285,21 @@ def test_real_monitor_uses_uploaded_pc_screen_without_veyon(setup,monkeypatch):
         assert _core._conn().execute('SELECT computer_id FROM detection_event WHERE run_id=?',
                                      (controller.run_id,)).fetchone()[0]==pc
         assert events[0]['foreground_app']=='notepad.exe'
+        assert events[0]['student']=='Demo Student (222222222)'
         assert _core._conn().execute('SELECT os_username FROM detection_event WHERE run_id=?',
                                      (controller.run_id,)).fetchone()[0]=='Campus Learner'
+        assert list_alarms(teacher)==[]
+        accept(pc,controller.run_id,image,'notepad.exe','Campus Learner')
+        while not list_alarms(teacher) and time.monotonic()<deadline:
+            time.sleep(.05)
+        alert,=list_alarms(teacher)
+        assert (alert['student_number'],alert['app_name'],alert['pause_screen'])==('222222222','ChatGPT',1)
+        assert heartbeat(pc,'',False,pause_screen=True)['alarm']
+        with as_teacher(teacher):
+            history,=db.get_run_alerts(controller.run_id)
+            assert history['student']=='Demo Student (222222222)'
+        stop_alarm(teacher, alert['id'])
+        assert not heartbeat(pc,'',True,pause_screen=True)['alarm']
         with as_teacher(other):
             assert db.query_events()==[]
         _drain_state(room)

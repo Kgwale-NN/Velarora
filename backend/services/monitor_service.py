@@ -556,6 +556,7 @@ class MonitorController:
                                 ev_id, dets, comp_name,
                                 model_id=active_model_id,
                                 schedule_id=self.schedule_id,
+                                counters=self.state.consecutive_detections,
                             )
                             student_disp = os_uname or "—"
                             if user_id:

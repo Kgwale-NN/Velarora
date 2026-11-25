@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Bell, X } from "lucide-react";
-import { type Row, text } from "../../lib/useResource";
-import { computerLabel } from "../../lib/computerLabel";
+import { type Row } from "../../lib/useResource";
+import { examAlertActor, examAlertActivity } from "../../lib/examAlert";
 import { AlarmList } from "../ExamAlarms/AlarmList";
 import { AlarmNotice } from "./AlarmNotice";
 import type { Notify } from "../../lib/types";
@@ -38,7 +38,9 @@ export function NotificationBell({ notify, data }: { notify: Notify; data: Data 
     const { status, rows } = data;
     if (cursor.current !== null && status.latest > cursor.current) {
       const row = rows.find((n) => Number(n.id) > cursor.current!);
-      if (row) notify(`${computerLabel(row.computer_id, row.computer)} opened ${row.class_name}`);
+      if (row) {
+        notify(`${examAlertActor(row)}${examAlertActivity(row)}`);
+      }
     }
     cursor.current = status.latest;
   }, [data, notify]);
@@ -79,7 +81,7 @@ export function NotificationBell({ notify, data }: { notify: Notify; data: Data 
             </button>
           </header>
           <div className={styles.body}>
-            <h3>Exam alarms</h3>
+            <h3>Exam alerts</h3>
             <AlarmList />
             {!!data?.rows.length && (
               <>
@@ -90,8 +92,7 @@ export function NotificationBell({ notify, data }: { notify: Notify; data: Data 
                     key={Number(row.id)}
                     to="/notifications"
                   >
-                    <strong>{computerLabel(row.computer_id, row.computer)}</strong> opened{" "}
-                    {text(row.class_name)}
+                    <strong>{examAlertActor(row)}</strong>{examAlertActivity(row)}
                   </Link>
                 ))}
               </>

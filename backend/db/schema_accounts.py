@@ -18,6 +18,16 @@ SQL = """
         );
         CREATE INDEX IF NOT EXISTS idx_user_role ON user(role_id);
 
+        CREATE TABLE IF NOT EXISTS student_roster (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            teacher_id      INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+            student_number  TEXT    NOT NULL COLLATE NOCASE,
+            display_name    TEXT    NOT NULL,
+            hashed_password TEXT    NOT NULL,
+            created_at      TEXT    NOT NULL,
+            UNIQUE(teacher_id, student_number)
+        );
+
         -- computer groups ─────────────────────────────────────────────────────
         -- Logical groupings: Lab 1, Exam Room, etc.
         CREATE TABLE IF NOT EXISTS computer_group (

@@ -49,6 +49,9 @@ const Schedules = lazy(() =>
     default: m.Schedules,
   })),
 );
+const Students = lazy(() =>
+  import("../pages/Students/Students").then((m) => ({ default: m.Students })),
+);
 const AppRules = lazy(() =>
   import("../pages/AppRules/AppRules").then((m) => ({ default: m.AppRules })),
 );
@@ -99,6 +102,7 @@ const adminLinks = [
 ] as const;
 const teacherLinks = [
   ["Dashboard", "/dashboard", Monitor],
+  ["Students", "/students", UsersRound],
   ["History", "/history", HistoryIcon],
   ["Analytics", "/analytics", ChartColumn],
   ["Reports", "/reports", FileText],
@@ -340,6 +344,7 @@ export function App() {
                           element={<Dashboard notify={notify} />}
                         />
                         <Route path="/history" element={<History />} />
+                        <Route path="/students" element={<Students notify={notify} />} />
                         <Route path="/analytics" element={<Analytics />} />
                         <Route
                           path="/reports"

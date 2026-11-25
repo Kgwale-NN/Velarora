@@ -29,7 +29,8 @@ def list_notifications(limit: int = 60, after_id: int = 0) -> list[dict]:
             COALESCE(dc.name,      '(unknown)') AS class_name,
             COALESCE(dc.color_hex, '#888888')   AS class_color,
             COALESCE(comp.name,    '(unknown)')  AS computer,
-            COALESCE(u.username, e.os_username, '(unknown)') AS student,
+            COALESCE(e.student_name, u.username, e.os_username, '(unknown)') AS student,
+            e.student_number, e.student_name,
             n.is_read, n.created_at,
             CASE WHEN e.frame_blob IS NOT NULL THEN 1 ELSE 0 END AS has_frame
         FROM notification n
