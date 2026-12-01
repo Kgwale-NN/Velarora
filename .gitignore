@@ -11,6 +11,7 @@
 !frontend/assets/*.png
 !frontend/assets/*.jpg
 !frontend/assets/*.jpeg
+!docs/screenshots/*.png
 
 # DB
 *.db

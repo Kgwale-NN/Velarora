@@ -2,6 +2,21 @@
 
 Velarora helps teachers supervise computer-based exams. A student signs in on the Windows workstation, the teacher sees the live screen, and a configured exam rule can pause that workstation and send an alert with the student number. The teacher can review the event later and download an exam report.
 
+[Classroom scenario](#classroom-scenario) · [Screenshots](#screenshots) · [Windows setup](#run-on-one-windows-laptop) · [Exam walkthrough](#demonstrate-an-exam-from-start-to-finish) · [Troubleshooting](#troubleshooting)
+
+## Classroom scenario
+
+A teacher is running a computer-based maths exam. A student signs in to **Presentation Laptop** using the demo student number `222222222`. Screen capture starts after sign-in, and the teacher can see the workstation in the dashboard.
+
+During the exam, the student opens Notepad, which the teacher has blocked for this exam. Velarora pauses that student’s workstation and alerts the teacher with the student number and what triggered the rule. The teacher can review the alert, resume the screen, and export that student’s activity as a PDF or CSV after the exam.
+
+## Screenshots
+
+| Teacher dashboard | Student sign-in | Exam paused |
+| --- | --- | --- |
+| ![Velarora dashboard with classroom controls and workstation previews](docs/screenshots/teacher-dashboard.png) | ![Full-screen student sign-in with student number and password fields](docs/screenshots/student-sign-in.png) | ![Full-screen Exam paused message after a configured Claude detection](docs/screenshots/exam-paused.png) |
+| Select a classroom and view workstation screens. | Enter a nine-digit student number and password. | The affected workstation shows what triggered the pause. |
+
 ## Features
 
 | Area | What Velarora does |
@@ -16,16 +31,20 @@ Velarora helps teachers supervise computer-based exams. A student signs in on th
 
 ## Run on one Windows laptop
 
-For the assessment deployment using a Tomcat WAR and a separate database host, follow the [three-tier deployment guide](docs/THREE-TIER-DEPLOYMENT.md).
-
-Use this setup for the demonstration. The server, teacher dashboard, and student workstation app all run on the laptop.
+The server, teacher dashboard, and Campus PC app can all run on one laptop. You’ll use two PowerShell windows. If you already finished setup, start the [server](#2-start-the-server-in-powershell-window-1) and [Campus PC](#4-start-campus-pc-in-powershell-window-2), then [run the exam walkthrough](#demonstrate-an-exam-from-start-to-finish).
 
 ### 1. Install once on a fresh copy
 
-Install 64-bit **Python 3.12** and **Node.js 22.12 or newer** with npm. Open PowerShell in the project folder. These commands assume it is `C:\Velarora`. If your copy is elsewhere, use that folder instead. If your laptop already has `.venv-laptop` and a built dashboard, go to step 2.
+Install **Git**, 64-bit **Python 3.12**, and **Node.js 22.12 or newer** with npm. If you need a fresh copy, open PowerShell and run this from a folder where you can save the project.
 
 ```powershell
-Set-Location C:\Velarora
+git clone --branch release/velarora-assessment https://github.com/Kgwale-NN/Velarora.git
+Set-Location .\Velarora
+```
+
+If you already have the project, open PowerShell in that folder. Run the following from the project root. Keep using this same folder for the rest of the guide. The examples below use `C:\Velarora`.
+
+```powershell
 py -3.12 -m venv .venv-laptop
 .\.venv-laptop\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv-laptop\Scripts\python.exe -m pip install -r .\workstation\requirements.txt
@@ -54,6 +73,7 @@ Set-Location C:\Velarora
 $env:BIND_HOST = '127.0.0.1'
 $env:BIND_PORT = '8081'
 $env:TLS_ENABLED = 'false'
+$env:PUBLIC_HTTPS = 'false'
 $env:OPEN_BROWSER = 'false'
 .\.venv-laptop\Scripts\python.exe run.py
 ```
@@ -82,7 +102,7 @@ In **Velarora — Campus PC**, tick the permission box and click **Connect**. Le
 
 ## Demonstrate an exam from start to finish
 
-1. **Prepare as teacher.** Sign in with the teacher account you will use to run the exam. Open **Students** and add a fictional student with a unique nine-digit number such as `222222222` and a password. Open **App rules**, choose **Block these apps**, add `notepad.exe`, and save.
+1. **Prepare as teacher.** Sign out of admin, then sign in with the teacher account you will use to run the exam. Open **Students** and add a fictional student with a unique nine-digit number such as `222222222` and a password. Open **App rules**, choose **Block these apps**, add `notepad.exe`, and save.
 2. **Schedule the exam.** Close Notepad, ChatGPT/Codex, and Claude. Go to **Schedules → Add schedule**. Choose your demo classroom, **Use active model**, and today's day. Set the start two minutes ahead and the end three minutes after the start. Tick **Schedule enabled**, then click **Save schedule**. Times use the server's clock. On one laptop, the scheduled end lets you regain access to the dashboard after a pause.
 3. **Show student sign-in.** The full-screen form opens when the exam starts. To show the error, try a nine-digit number that is absent from the roster and a test password. Then enter the demo student's correct number and password. Show the spinner on **Sign in to exam**. The form closes before screen capture begins.
 4. **Trigger a pause.** Wait briefly on a normal screen, then open **Notepad** and bring it to the front. The workstation should display **Exam paused** and **Notepad detected**.
@@ -98,6 +118,10 @@ Repeat with one trigger per exam if you want to demonstrate the other features.
 | USB storage | Start with the flash drive unplugged. Plug it in after signing in. |
 
 For a manual exam, the teacher can use **Dashboard → Start exam**. At the end, let the schedule finish or click **Stop exam**. Then disconnect Campus PC and stop the server with **Ctrl+C** in window 1.
+
+## Deploy with Tomcat and a separate database
+
+For the assessment setup, use the [three-tier deployment guide](docs/THREE-TIER-DEPLOYMENT.md). It covers building `ROOT.war`, starting Tomcat and the Python API, and connecting to the database service over TLS. The guide also shows how to repeat the integration check using separate processes on one laptop.
 
 ## Models and detection rules
 
@@ -140,6 +164,7 @@ Existing **Veyon** classrooms use Veyon WebAPI for screen capture. Configure the
 | `backend/` | NiceGUI/FastAPI server, SQLite queries and migrations, scheduling, YOLO inference, alerts, and reports. |
 | `frontend/react/` | React and TypeScript staff dashboard. |
 | `workstation/` | Windows agent, student sign-in, screen capture, pause overlay, and USB storage detection. |
+| `deployment/war/` | Tomcat gateway source and deployment descriptor. |
 | `tests/` | Unit and database/API tests. |
 | `scripts/` | Startup and build scripts. |
 | `data/` | Local database (`monitor.db`), models, datasets, and generated files. Keep exam data and connection files private. |
