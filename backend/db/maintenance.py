@@ -1,6 +1,7 @@
 """Reclaim idle WAL log space without removing any saved exam records."""
 from contextlib import closing
 from pathlib import Path
+import os
 import sqlite3
 from backend.db import _core
 
@@ -8,7 +9,13 @@ MIN_WAL_BYTES=64*1024*1024
 
 
 def checkpoint_if_idle():
-    path=Path(_core.DB_PATH)
+    if os.getenv('VELARORA_DATA_ADDRESS'):
+        return _core._conn().checkpoint_if_idle()
+    return checkpoint_database_if_idle(_core.DB_PATH)
+
+
+def checkpoint_database_if_idle(database):
+    path=Path(database)
     wal=Path(str(path)+'-wal')
     if not path.exists() or not wal.exists() or wal.stat().st_size<MIN_WAL_BYTES:
         return False

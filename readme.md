@@ -16,6 +16,8 @@ Velarora helps teachers supervise computer-based exams. A student signs in on th
 
 ## Run on one Windows laptop
 
+For the assessment deployment using a Tomcat WAR and a separate database host, follow the [three-tier deployment guide](docs/THREE-TIER-DEPLOYMENT.md).
+
 Use this setup for the demonstration. The server, teacher dashboard, and student workstation app all run on the laptop.
 
 ### 1. Install once on a fresh copy

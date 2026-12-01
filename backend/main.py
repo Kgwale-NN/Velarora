@@ -18,6 +18,7 @@ from backend.config import (
     INITIAL_ADMIN_USERNAME,
     STORAGE_SECRET,
     OPEN_BROWSER,
+    PUBLIC_HTTPS,
     get_ssl_kwargs,
 )
 from backend.db._core import _conn
@@ -120,7 +121,7 @@ if _ssl:
 
 from backend.core.session_cookie import configure_login_cookie
 
-configure_login_cookie(nicegui_app, STORAGE_SECRET, bool(_ssl))
+configure_login_cookie(nicegui_app, STORAGE_SECRET, bool(_ssl) or PUBLIC_HTTPS)
 
 ui.run(
     title          = "Velarora",

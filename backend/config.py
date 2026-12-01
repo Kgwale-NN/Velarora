@@ -154,6 +154,7 @@ def _env_bool(key: str, default: bool) -> bool:
 # institution-issued cert to avoid the warning.
 OPEN_BROWSER: bool = _env_bool("OPEN_BROWSER", True)
 TLS_ENABLED: bool = _env_bool("TLS_ENABLED", False)
+PUBLIC_HTTPS: bool = _env_bool("PUBLIC_HTTPS", False)
 _TLS_DIR = _ENV_PATH.parent / "data" / "tls"
 TLS_CERTFILE: str = os.environ.get("TLS_CERTFILE", "").strip() or str(_TLS_DIR / "cert.pem")
 TLS_KEYFILE:  str = os.environ.get("TLS_KEYFILE",  "").strip() or str(_TLS_DIR / "key.pem")

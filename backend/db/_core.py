@@ -8,6 +8,7 @@ from any other backend.db.* module.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from datetime import datetime
@@ -17,29 +18,42 @@ DB_PATH = Path("data/monitor.db")
 _tls    = threading.local()
 
 
-def _conn() -> sqlite3.Connection:
+def open_sqlite(path: str | Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    conn.execute("PRAGMA cache_size = -8192")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    return conn
+
+
+def _conn():
     """
     Return a per-thread SQLite connection, reopening it when DB_PATH changes
     (important for test isolation where each fixture swaps the path).
     """
-    conn    = getattr(_tls, "conn",    None)
-    db_path = getattr(_tls, "db_path", None)
-    if conn is None or db_path != str(DB_PATH):
+    address = os.getenv("VELARORA_DATA_ADDRESS")
+    db_path = str(DB_PATH) if not address else None
+    conn = getattr(_tls, "conn", None)
+    if (conn is None or getattr(_tls, "db_path", None) != db_path
+            or getattr(_tls, "remote_address", None) != address or getattr(conn, "closed", False)):
         if conn is not None:
             try:
                 conn.close()
             except Exception:
                 pass
-        conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode  = WAL")
-        conn.execute("PRAGMA synchronous   = NORMAL")
-        conn.execute("PRAGMA busy_timeout  = 10000")  # retry lock waits up to 10 s
-        conn.execute("PRAGMA cache_size    = -8192")  # 8 MB per-thread page cache
-        conn.execute("PRAGMA temp_store    = MEMORY")
-        _tls.conn    = conn
-        _tls.db_path = str(DB_PATH)
+        if address:
+            from backend.db.remote import RemoteConnection
+
+            conn = RemoteConnection.from_environment(address)
+        else:
+            conn = open_sqlite(DB_PATH)
+        _tls.conn = conn
+        _tls.db_path = db_path
+        _tls.remote_address = address
     return conn
 
 
